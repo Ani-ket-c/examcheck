@@ -53,23 +53,9 @@
     try {
       exams = await api.getExams();
       const requestedExamId = new URLSearchParams(window.location.search).get('exam');
-      if (requestedExamId && exams.some((exam) => exam.id === requestedExamId)) {
-        outlineExamId = requestedExamId;
-        await loadOutline(requestedExamId);
-        await loadQuestionPaperDraft(requestedExamId);
-        await loadPolicy(requestedExamId);
-      }
-      if (exams.length > 0 && !uploadExamId) {
-        uploadExamId = exams[0].id;
-        await loadMapping(exams[0].id);
-      }
-      if (uploadExamId) await checkUploadReadiness();
-      if (exams.length > 0 && !outlineExamId) {
-        outlineExamId = exams[0].id;
-        await loadOutline(exams[0].id);
-        await loadQuestionPaperDraft(exams[0].id);
-        await loadPolicy(exams[0].id);
-      }
+      const initialExamId = requestedExamId && exams.some((exam) => exam.id === requestedExamId)
+        ? requestedExamId : exams[0]?.id;
+      if (initialExamId) await selectExam(initialExamId);
     } catch (e: any) {
       error = e.message;
     } finally {
@@ -79,7 +65,9 @@
 
   async function loadOutline(examId: string) {
     const questions = await api.getExamQuestions(examId);
-    outlineQuestions = await Promise.all(questions.map(async q => ({...q, criteria: await api.getQuestionCriteria(q.id)})));
+    const loadedQuestions = await Promise.all(questions.map(async q => ({...q, criteria: await api.getQuestionCriteria(q.id)})));
+    if (examId !== outlineExamId) return;
+    outlineQuestions = loadedQuestions;
     for (const q of outlineQuestions) {
       const allocated = q.criteria.reduce((sum, c) => sum + Number(c.weight || 0), 0);
       criterionDrafts[q.id] ??= {text:'',weight:Math.max(0, Number(q.max_marks) - allocated)};
@@ -87,13 +75,16 @@
   }
 
   async function checkUploadReadiness() {
+    const examId = uploadExamId;
     uploadReady = false;
     questionPaperReviewAvailable = false;
-    if (!uploadExamId) { uploadReadinessMessage = 'Choose an exam to check its outline.'; return; }
+    if (!examId) { uploadReadinessMessage = 'Choose an exam to check its outline.'; return; }
     try {
-      const questions = await api.getExamQuestions(uploadExamId);
+      const questions = await api.getExamQuestions(examId);
+      if (examId !== uploadExamId) return;
       if (!questions.length) {
-        const draft = await api.getLatestQuestionPaperDraft(uploadExamId);
+        const draft = await api.getLatestQuestionPaperDraft(examId);
+        if (examId !== uploadExamId) return;
         if (draft?.status === 'ready' && draft.questions.length) {
           questionPaperReviewAvailable = true;
           uploadReadinessMessage = `The ${draft.questions.length}-question paper draft is ready. Review and approve its questions and suggested criteria before uploading scripts.`;
@@ -105,6 +96,7 @@
       const missing = [];
       for (const question of questions) {
         const criteria = await api.getQuestionCriteria(question.id);
+        if (examId !== uploadExamId) return;
         const allocated = criteria.reduce((sum, criterion) => sum + Number(criterion.weight || 0), 0);
         if (!criteria.length) missing.push(`${question.number} (no criteria)`);
         else if (Math.abs(allocated - question.max_marks) > 0.02) missing.push(`${question.number} (${allocated} / ${question.max_marks} marks)`);
@@ -115,20 +107,48 @@
     } catch (e) { uploadReadinessMessage = e instanceof Error ? e.message : 'Could not check the exam outline.'; }
   }
 
-  async function handleUploadExamChange() {
+  async function selectExam(examId: string) {
+    uploadExamId = examId;
+    outlineExamId = examId;
+    outlineQuestions = [];
+    questionPaperDraft = null;
+    studentMapping = [];
+    criterionDrafts = {};
+    questionPaperMessage = '';
+    policyLeniency = 1;
+    policyLevels = {fully_met:1,partially_met:0.55,present_but_unexplained:0.2,not_met:0};
+    questionLeniency = {};
+    policyVersion = 0;
+    policyNotice = '';
     uploadFileSelected = !!fileInput?.files?.length;
-    await Promise.all([loadMapping(uploadExamId), checkUploadReadiness()]);
+    uploadReady = false;
+    questionPaperReviewAvailable = false;
+    uploadReadinessMessage = 'Checking the selected exam outline…';
+    error = '';
+    await Promise.all([
+      loadOutline(examId), loadQuestionPaperDraft(examId), loadPolicy(examId),
+      loadMapping(examId), checkUploadReadiness()
+    ]);
+  }
+
+  async function handleUploadExamChange() {
+    await selectExam(uploadExamId);
   }
 
   async function loadQuestionPaperDraft(examId: string) {
     questionPaperMessage = '';
     try {
-      questionPaperDraft = await api.getLatestQuestionPaperDraft(examId);
+      const draft = await api.getLatestQuestionPaperDraft(examId);
+      if (examId !== outlineExamId) return;
+      questionPaperDraft = draft;
       if (questionPaperDraft && ['pending', 'processing'].includes(questionPaperDraft.status)) {
         void watchQuestionPaperDraft(examId, questionPaperDraft.id);
       }
     }
-    catch (e) { questionPaperMessage = e instanceof Error ? e.message : 'Saved question-paper draft could not load.'; }
+    catch (e) {
+      if (examId !== outlineExamId) return;
+      questionPaperMessage = e instanceof Error ? e.message : 'Saved question-paper draft could not load.';
+    }
   }
 
   async function watchQuestionPaperDraft(examId:string, draftId:string) {
@@ -159,6 +179,7 @@
     policyNotice = '';
     try {
       const versions = await api.getPolicyRules(examId);
+      if (examId !== outlineExamId) return;
       const latest = versions[0];
       const rules = latest?.rules_json || {};
       const levels = (rules.level_map || {}) as Record<string, number>;
@@ -173,14 +194,13 @@
       const overrides = (rules.questions || {}) as Record<string, {leniency?:number}>;
       questionLeniency = Object.fromEntries(Object.entries(overrides).map(([number, rule]) => [number, String(rule.leniency ?? '')]));
     } catch (e) {
+      if (examId !== outlineExamId) return;
       error = e instanceof Error ? e.message : 'Grading policy could not load.';
     }
   }
 
   async function handleOutlineExamChange() {
-    error = '';
-    questionPaperDraft = null;
-    await Promise.all([loadOutline(outlineExamId), loadQuestionPaperDraft(outlineExamId), loadPolicy(outlineExamId)]);
+    await selectExam(outlineExamId);
   }
 
   async function handleQuestionPaperUpload() {
@@ -305,7 +325,8 @@
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       if (res.ok) {
-        studentMapping = await res.json();
+        const mapping = await res.json();
+        if (examId === uploadExamId) studentMapping = mapping;
       }
     } catch {
       // ignore
@@ -326,10 +347,7 @@
       });
       successMsg = `Created exam: ${newExam.title}`;
       await loadExams();
-      outlineExamId = newExam.id;
-      await loadOutline(newExam.id);
-      await loadQuestionPaperDraft(newExam.id);
-      await loadPolicy(newExam.id);
+      await selectExam(newExam.id);
     } catch (e: any) {
       error = e.message;
     }

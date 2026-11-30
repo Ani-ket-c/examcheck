@@ -457,6 +457,10 @@ export const api = {
     });
   },
 
+  async deleteBooklet(bookletId: string): Promise<{ deleted: boolean; booklet_id: string; anonymised_code: string }> {
+    return request(`/api/grading/booklets/${bookletId}`, { method: 'DELETE' });
+  },
+
   // Research (Professor-only)
   async getCollectionSummary(examId: string): Promise<CollectionSummary> {
     return request<CollectionSummary>(`/api/research/summary/${examId}`);

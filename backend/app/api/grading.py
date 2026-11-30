@@ -4,6 +4,7 @@ NEVER exposes LLM evidence scores or LLM marks.
 """
 
 import uuid
+import logging
 from typing import Annotated
 
 from fastapi import (
@@ -15,6 +16,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_role
@@ -24,7 +26,9 @@ from app.models.models import (
     AuditLog,
     Booklet,
     BookletStatus,
+    ComputedMark,
     HumanEvaluation,
+    LLMEvidenceScore,
     Page,
     PageRole,
     Question,
@@ -46,10 +50,11 @@ from app.schemas.schemas import (
 )
 from app.services.background import run_pipeline_for_booklet
 from app.services.pdf import render_pages, validate_pdf
-from app.services.storage import booklet_image_path, write_file
+from app.services.storage import booklet_image_path, delete_file, write_file
 from app.utils.marks_to_words import marks_to_words
 
 router = APIRouter(prefix="/grading", tags=["grading"])
+logger = logging.getLogger(__name__)
 settings = get_settings()
 
 
@@ -235,6 +240,51 @@ def retry_booklet_processing(
     db.refresh(booklet)
     background_tasks.add_task(run_pipeline_for_booklet, booklet.id, get_session_factory())
     return booklet
+
+
+@router.delete("/booklets/{booklet_id}")
+def delete_booklet(
+    booklet_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(Role.professor))],
+):
+    """Delete an ungraded booklet and its stored scan files."""
+    booklet = db.query(Booklet).filter(Booklet.id == booklet_id).first()
+    if not booklet:
+        raise HTTPException(status_code=404, detail="Booklet not found")
+    if booklet.exam.results_published:
+        raise HTTPException(status_code=409, detail="Booklets cannot be deleted after results are published")
+    if booklet.status not in {BookletStatus.uploaded, BookletStatus.failed, BookletStatus.ready}:
+        raise HTTPException(status_code=409, detail="Only ungraded booklets can be deleted")
+    if db.query(HumanEvaluation.id).filter(HumanEvaluation.booklet_id == booklet_id).first():
+        raise HTTPException(status_code=409, detail="This booklet has human marks and cannot be deleted")
+
+    stored_paths = [booklet.pdf_path] if booklet.pdf_path else []
+    pages = db.query(Page).filter(Page.booklet_id == booklet_id).all()
+    stored_paths.extend(page.image_path for page in pages if page.image_path)
+    page_ids = [page.id for page in pages]
+    region_ids = [row[0] for row in db.query(Region.id).filter(Region.page_id.in_(page_ids)).all()] if page_ids else []
+    if region_ids:
+        db.query(Region).filter(or_(
+            Region.continues_from_region_id.in_(region_ids),
+            Region.continues_on_region_id.in_(region_ids),
+        )).update({Region.continues_from_region_id: None, Region.continues_on_region_id: None}, synchronize_session=False)
+    db.query(LLMEvidenceScore).filter(LLMEvidenceScore.booklet_id == booklet_id).delete(synchronize_session=False)
+    db.query(ComputedMark).filter(ComputedMark.booklet_id == booklet_id).delete(synchronize_session=False)
+
+    deleted_code = booklet.anonymised_code
+    db.add(AuditLog(
+        user_id=current_user.id, action="booklet.delete", entity_type="booklet",
+        entity_id=booklet_id, old_value={"anonymised_code": deleted_code, "status": booklet.status.value},
+    ))
+    db.delete(booklet)
+    db.commit()
+    for path in stored_paths:
+        try:
+            delete_file(path)
+        except OSError:
+            logger.warning("Could not remove stored file for deleted booklet %s", deleted_code)
+    return {"deleted": True, "booklet_id": booklet_id, "anonymised_code": deleted_code}
 
 
 @router.get("/booklets/{booklet_id}", response_model=dict)

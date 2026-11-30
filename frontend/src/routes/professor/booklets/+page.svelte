@@ -8,6 +8,8 @@
   let evaluatorId = $state('');
   let selected = $state<string[]>([]);
   let retrying = $state<string[]>([]);
+  let confirmingDeleteId = $state('');
+  let deletingId = $state('');
   let loading = $state(true);
   let saving = $state(false);
   let error = $state('');
@@ -72,6 +74,18 @@
     } catch (e) { error = e instanceof Error ? e.message : 'OCR retry could not be queued.'; }
     finally { retrying = retrying.filter((id) => id !== booklet.id); }
   }
+  async function deleteBooklet(booklet: BookletItem) {
+    if (deletingId === booklet.id) return;
+    deletingId = booklet.id; error = ''; notice = '';
+    try {
+      await api.deleteBooklet(booklet.id);
+      booklets = booklets.filter((item) => item.id !== booklet.id);
+      selected = selected.filter((id) => id !== booklet.id);
+      confirmingDeleteId = '';
+      notice = `Booklet ${booklet.anonymised_code} was deleted.`;
+    } catch (e) { error = e instanceof Error ? e.message : 'Booklet could not be deleted.'; }
+    finally { deletingId = ''; }
+  }
 </script>
 <svelte:head><title>Booklet assignments · ExamCheck</title></svelte:head>
 <main class="mx-auto w-full max-w-6xl px-6 py-10" style="color:var(--text)">
@@ -101,16 +115,24 @@
           <span class="col-start-2 row-start-2 text-xs sm:col-start-auto sm:row-start-auto" style="color:var(--muted)">
             {booklet.assigned_to ? (evaluators.find((e) => e.id === booklet.assigned_to)?.name || 'Assigned') : 'Unassigned'}
           </span>
-          {#if ['ready', 'grading', 'submitted', 'locked'].includes(booklet.status)}
-            <a href={`/grade/${booklet.id}`} class="col-start-3 row-span-2 whitespace-nowrap rounded-lg border px-3 py-2 text-center text-xs font-semibold no-underline sm:col-start-auto sm:row-span-1" style="border-color:var(--primary);color:var(--primary)">Open copy →</a>
-          {:else if booklet.status === 'failed'}
-            <div class="col-start-3 row-span-2 grid justify-items-end gap-1 sm:col-start-auto sm:row-span-1">
+          <div class="col-start-3 row-span-2 flex flex-wrap items-center justify-end gap-2 sm:col-start-auto sm:row-span-1">
+            {#if ['ready', 'grading', 'submitted', 'locked'].includes(booklet.status)}
+              <a href={`/grade/${booklet.id}`} class="whitespace-nowrap rounded-lg border px-3 py-2 text-center text-xs font-semibold no-underline" style="border-color:var(--primary);color:var(--primary)">Open copy →</a>
+            {:else if booklet.status === 'failed'}
               <button type="button" onclick={() => retry(booklet)} disabled={retrying.includes(booklet.id)} class="whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-60" style="border-color:var(--danger);color:var(--danger)" title={booklet.processing_error || 'Scan preparation failed'}>{retrying.includes(booklet.id) ? 'Retrying…' : 'Retry OCR'}</button>
-              {#if booklet.processing_error}<span class="max-w-52 truncate text-[10px]" style="color:var(--muted)" title={booklet.processing_error}>{booklet.processing_error}</span>{/if}
-            </div>
-          {:else}
-            <span class="col-start-3 row-span-2 whitespace-nowrap rounded-lg border px-3 py-2 text-center text-xs sm:col-start-auto sm:row-span-1" style="border-color:var(--border);color:var(--muted)" title="OCR status refreshes automatically">{booklet.status === 'processing' ? 'OCR processing…' : 'Queued for OCR'}</span>
-          {/if}
+            {:else}
+              <span class="whitespace-nowrap rounded-lg border px-3 py-2 text-center text-xs" style="border-color:var(--border);color:var(--muted)" title="OCR status refreshes automatically">{booklet.status === 'processing' ? 'OCR processing…' : 'Queued for OCR'}</span>
+            {/if}
+            {#if ['uploaded', 'failed', 'ready'].includes(booklet.status)}
+              {#if confirmingDeleteId === booklet.id}
+                <span class="text-xs" style="color:var(--danger)">Delete this copy?</span>
+                <button type="button" onclick={() => deleteBooklet(booklet)} disabled={deletingId === booklet.id} class="whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-60" style="background:var(--danger)">{deletingId === booklet.id ? 'Deleting…' : 'Confirm delete'}</button>
+                <button type="button" onclick={() => confirmingDeleteId = ''} class="rounded-lg border px-3 py-2 text-xs" style="border-color:var(--border);color:var(--muted)">Cancel</button>
+              {:else}
+                <button type="button" onclick={() => confirmingDeleteId = booklet.id} class="whitespace-nowrap rounded-lg border px-3 py-2 text-xs" style="border-color:var(--border);color:var(--muted)">Delete</button>
+              {/if}
+            {/if}
+          </div>
         </article>
       {/each}
     </section>
