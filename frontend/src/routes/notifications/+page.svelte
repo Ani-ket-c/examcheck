@@ -1,0 +1,9 @@
+<script lang="ts">
+ import {onMount} from 'svelte'; import {api} from '$lib/api';
+ let rows=$state<Awaited<ReturnType<typeof api.getNotifications>>>([]); let loading=$state(true); let error=$state('');
+ onMount(async()=>{try{rows=await api.getNotifications()}catch(e){error=e instanceof Error?e.message:'Updates could not load'}finally{loading=false}});
+ const stamp=(value:string)=>new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+</script>
+<svelte:head><title>Updates · ExamCheck</title></svelte:head>
+<main class="mx-auto w-full max-w-4xl px-5 py-10 sm:px-8"><p class="text-xs font-semibold uppercase tracking-[.16em]" style="color:var(--primary)">Your workspace</p><h1 class="mt-2 text-3xl font-semibold">Updates</h1><p class="mt-2" style="color:var(--muted)">Recent changes and items that may need your attention.</p>
+{#if loading}<div class="mt-7 rounded-2xl p-8" style="background:var(--surface)">Loading updates…</div>{:else if error}<div role="alert" class="mt-7 rounded-2xl p-6" style="background:var(--surface);color:var(--danger)">{error}</div>{:else if !rows.length}<div class="mt-7 rounded-2xl border p-10 text-center" style="background:var(--surface);border-color:var(--border)"><p class="font-medium">You’re all caught up</p><p class="mt-2 text-sm" style="color:var(--muted)">New assignments and review updates will appear here.</p></div>{:else}<section class="mt-7 space-y-3">{#each rows as row}<a href={row.href} class="block rounded-2xl border p-5 no-underline" style="background:var(--surface);border-color:var(--border);color:var(--text)"><div class="flex flex-wrap items-center justify-between gap-2"><h2 class="font-medium">{row.title}</h2><time class="text-xs" style="color:var(--muted)">{stamp(row.created_at)}</time></div><p class="mt-2 text-sm" style="color:var(--muted)">{row.detail}</p></a>{/each}</section>{/if}</main>
