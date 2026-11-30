@@ -212,6 +212,31 @@ async def upload_booklet(
     return booklet
 
 
+@router.post("/booklets/{booklet_id}/retry-processing", response_model=BookletOut)
+def retry_booklet_processing(
+    booklet_id: str,
+    background_tasks: BackgroundTasks,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(Role.professor))],
+):
+    """Retry a failed scan using its already-rendered local pages."""
+    booklet = db.query(Booklet).filter(Booklet.id == booklet_id).first()
+    if not booklet:
+        raise HTTPException(status_code=404, detail="Booklet not found")
+    if booklet.status != BookletStatus.failed:
+        raise HTTPException(status_code=409, detail="Only failed booklets can be retried")
+    pages = db.query(Page).filter(Page.booklet_id == booklet_id).all()
+    if not pages:
+        raise HTTPException(status_code=409, detail="No rendered pages are available; upload the PDF again")
+
+    booklet.status = BookletStatus.uploaded
+    booklet.processing_error = None
+    db.commit()
+    db.refresh(booklet)
+    background_tasks.add_task(run_pipeline_for_booklet, booklet.id, get_session_factory())
+    return booklet
+
+
 @router.get("/booklets/{booklet_id}", response_model=dict)
 def get_booklet_grading_data(
     booklet_id: str,

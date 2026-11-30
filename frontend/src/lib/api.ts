@@ -24,7 +24,8 @@ export interface BookletItem {
   id: string;
   exam_id: string;
   anonymised_code: string;
-  status: 'uploaded' | 'processing' | 'ready' | 'grading' | 'submitted' | 'locked';
+  status: 'uploaded' | 'processing' | 'ready' | 'grading' | 'submitted' | 'locked' | 'failed';
+  processing_error?: string | null;
   assigned_to?: string;
   created_at?: string;
 }
@@ -448,6 +449,12 @@ export const api = {
       throw new Error(err.detail || 'Upload failed');
     }
     return res.json();
+  },
+
+  async retryBookletProcessing(bookletId: string): Promise<BookletItem> {
+    return request<BookletItem>(`/api/grading/booklets/${bookletId}/retry-processing`, {
+      method: 'POST'
+    });
   },
 
   // Research (Professor-only)

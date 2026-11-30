@@ -1,0 +1,294 @@
+EXAMCHECK — PROJECT WORKFLOW AND ARCHITECTURE
+============================================
+
+Purpose
+-------
+ExamCheck is a web platform for managing handwritten long-answer examinations. It links an exam, its questions and marking rubric, scanned answer booklets, OCR evidence, human marks, and (when configured) separate AI evidence records. Human evaluators remain responsible for official marks. AI evidence is collected separately for research and future evaluation; it must not influence the evaluator during grading.
+
+Technology
+----------
+Frontend: SvelteKit, Svelte 5, TypeScript, Tailwind CSS, Vite.
+Backend: Python, FastAPI, Pydantic, SQLAlchemy.
+Database: SQLite by default for local development; configuration supports a database URL suitable for another SQL database.
+PDF: PyMuPDF renders and validates uploaded PDFs into page images.
+OCR: PaddleOCR runs locally to recognize text and bounding boxes.
+AI providers: Ollama/local provider and Groq-compatible provider are configurable; mock provider is for explicit development demos only. Configuration and keys belong in backend/.env, never in source control.
+
+People and permissions
+----------------------
+Professor: creates exams, uploads question papers, reviews extracted question drafts, configures questions/rubrics/policy, uploads booklets, assigns evaluators, moderates, publishes results, manages users, and can view/export research data.
+TA / evaluator: sees assigned anonymized booklets, reviews scans and OCR regions, enters marks/comments, saves and advances, and submits/locks grading. TA endpoints do not expose research/AI evidence.
+Student: read-only access to their own published results and annotated script; may submit revaluation requests where enabled. Students cannot change marks or access other students' records.
+The backend enforces access using bearer tokens, user roles, assignment ownership, and per-student ownership checks. The frontend hides or routes away from pages, but frontend visibility is not the security boundary.
+
+End-to-end workflow
+-------------------
+1. Sign in. The frontend calls the FastAPI authentication endpoints, stores the session token locally, loads the current user, and routes according to role.
+2. Set up an exam. A professor creates the exam and uploads its question paper. The backend extracts available PDF text and may produce a question-paper draft. The professor reviews and edits the draft, approves questions, adds missed questions, and sets maximum marks and rubric criteria. Approval is required before the outline is authoritative.
+3. Set marking policy. The professor configures evidence-level credit fractions and leniency rules. The deterministic policy engine uses this configuration to translate AI evidence categories into research-only computed marks. Policy versions are recorded; human marks remain separate.
+4. Upload an answer booklet. The backend checks the PDF, size, and page count, renders pages locally, assigns an anonymized booklet barcode, stores page images, and queues preparation in a background task. Processing state changes to ready or failed; a long-running upload can remain processing if OCR/model work is slow or unavailable.
+5. Scan and classify. PaddleOCR detects text and coordinates for each page. Regions are associated with questions using detected labels and surrounding/page context, including best-effort continuation across pages. Configured vision/LLM-assisted classification can identify page role (answer or rough work) and admissibility (active, crossed-out, uncertain). Low confidence or ambiguous results should be corrected/reviewed by a person. OCR is imperfect, especially for handwriting, formulas, diagrams, low-quality scans, and question continuations.
+6. Assign scripts. A professor assigns anonymized booklets to evaluators. Assignment records enforce which evaluator can grade which copy.
+7. Human grading. The grading workspace presents a page viewer and question/rubric panel. OCR boxes are normalized to the page image so they can be highlighted while zooming. The evaluator navigates questions/pages, corrects OCR/region state when permitted, enters marks and comments, and saves/advances. Mark validation enforces question maximums and allowed increments. The backend stores each human evaluation independently.
+8. Background AI evidence. Separately, the asynchronous pipeline sends question text, rubric criteria, and relevant extracted answer text to the configured LLM provider. It requests criterion-level evidence (for example fully met, partially met, present but unexplained, or not met) and brief justifications. It should not send full PDF scans/images to Groq; OCR remains local. Provider errors, missing credentials, or unreachable local models can leave evidence unavailable. The evaluator UI should not expose this result while the person is grading.
+9. Policy computation and storage. Deterministic backend logic maps evidence levels through the professor's policy and leniency settings into computed marks. AI evidence and computed marks are stored in separate tables from human evaluation data, associated with the booklet/question and provider/policy context where recorded.
+10. Review, lock, moderate, publish. Evaluators submit completed scripts; professors can review/moderate according to workflow, lock booklets, and publish exam results. Published results become student-readable. Corrections/revaluation are managed through separate authorized flows and audit records.
+11. Research/export. Professor-only research endpoints provide aggregate collection summaries, AI evidence, computed marks, paired human/AI datasets, and CSV/JSON exports for later analysis. This is data collection and benchmarking; it is not model training by itself.
+
+Pipeline design
+----------------
+The backend pipeline is organized behind stage interfaces and an orchestrator. The simple pipeline is the primary debuggable path:
+  Scan/admissibility stage: OCR and region/page metadata.
+  Evidence stage: LLM criterion evidence, not official human marks.
+  Policy stage: deterministic evidence-to-mark conversion.
+The agentic package is an extension point; the simple pipeline is the fallback. Processing runs asynchronously after upload so a grader can work without waiting for AI scoring. Background tasks are process-local in the current development setup; production deployments should use a durable queue/worker and persistent object storage.
+
+Data model (main concepts)
+--------------------------
+User and role; Exam; Question; RubricCriterion; PolicyRule/version; Booklet; rendered Page; OCR/answer Region; Assignment; HumanEvaluation; LLMEvidenceScore; ComputedMark; AuditLog; Notification; RevaluationRequest; UserInvitation; PasswordResetToken; QuestionPaperDraft; student-identity mapping. UUID identifiers and relationships keep records linked. Student identity mapping is kept separate from anonymous evaluation views. Development seed data creates demo accounts/exams/booklets and must not be treated as production credentials or real student data.
+
+Frontend routes (main groups)
+-----------------------------
+Public: /product, /login, /welcome, /forgot-password, /reset-password, /invite, /help, /styleguide.
+Evaluator: / (queue), /grade/[bookletId], /ta/review, /ta/history, /ta/exams, /ta/revaluation.
+Professor: /professor, /professor/exams, /professor/booklets, /professor/results, /professor/moderation, /professor/revaluation, /professor/users, /professor/audit, /professor/research.
+Student: /student, /student/results/[examId], /student/revaluation/[examId].
+Shared account/workspace: /profile, /settings, /notifications, /403. Exact access is also checked by backend APIs.
+
+API groups
+-----------
+/auth: login, current profile, registration/invitations, password reset.
+/exams: exam and question CRUD, rubric criteria, policy rules, question-paper draft/review/apply, identity mapping, publish/unpublish.
+/grading: booklet upload/list/assignment, grading data, page images, region corrections, human marks/comments, marks summary, lock/submit.
+/students: own results, scripts, marks-card PDF, exam status, revaluation requests.
+/revaluations: professor/evaluator revaluation workflows.
+/admin: users, invitations, password-reset links, audit events, notifications.
+/research: professor-only AI evidence, computed marks, collection summaries, paired datasets, exports.
+The FastAPI application also provides health/root metadata and interactive API documentation at /docs during local development.
+
+Project layout
+--------------
+frontend/src/routes/       Svelte pages organized by role and workflow.
+frontend/src/lib/api.ts   Frontend API client and typed request helpers.
+frontend/src/app.css      Theme tokens and shared styling.
+backend/app/main.py       FastAPI application and router registration.
+backend/app/api/          Authentication, exam, grading, admin, student, research APIs.
+backend/app/models/       SQLAlchemy entities and relationships.
+backend/app/schemas/      Pydantic request/response contracts.
+backend/app/providers/    OCR and LLM provider adapters.
+backend/app/pipeline/     Stage contracts, simple stages, orchestrator, agentic extension.
+backend/app/services/    PDF rendering, file storage, async processing, utilities.
+backend/app/db/           Database setup and development seed data.
+docs/                     Architecture, deployment, design, sitemap, references, QA notes.
+sample-data/              Example PDFs and OCR challenge fixtures; not production exam content.
+
+Local run (PowerShell)
+----------------------
+Terminal 1 — backend:
+  cd D:\vnit\examcheck\backend
+  python -m pip install -r requirements.txt
+  # Create backend\.env from backend\.env.example and configure the chosen providers.
+  python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+
+Terminal 2 — frontend:
+  cd D:\vnit\examcheck\frontend
+  pnpm install
+  pnpm run dev
+Open http://localhost:5173. API docs: http://localhost:8000/docs.
+Exact environment variables and deployment configuration should be read from backend/.env.example and docs/DEPLOYMENT.md; never copy real secret values into this document.
+
+Security, privacy, and operational cautions
+-------------------------------------------
+Keep real API keys, JWT secrets, passwords, student identity mappings, uploaded answer sheets, local databases, and private storage out of Git. Confirm .gitignore and review `git status` before staging. Demo accounts and seed data are for local development only. Verify authentication, role authorization, upload limits, file path safety, CORS, secret management, HTTPS, backups, and database migrations before deployment. OCR and LLM outputs are fallible and require human oversight. AI evidence is research data and must not silently become the official mark. A local dev server is not a production deployment.
+
+Known limitations and completeness notes
+----------------------------------------
+OCR region detection is line/region oriented; one written answer may span many boxes until grouping is corrected or consolidated. Question association and cross-page continuation are best-effort. Page-role, rough-work, crossed-out, and uncertain-region decisions require accuracy evaluation on representative scans. AI scoring depends on valid provider configuration, model availability, rate limits, and network access (for Groq); Ollama needs the local model/runtime. Background processing in-process is not durable across a crash/restart. The README and docs describe intended behavior; confirm current runtime behavior against configured services and current database state before a demonstration or deployment.
+
+Useful project documents
+------------------------
+README.md                 Quick start, features, seed users, limitations.
+docs/ARCHITECTURE.md      Architecture diagram and component responsibilities.
+docs/SITEMAP.md           Frontend route inventory.
+docs/DEPLOYMENT.md        Deployment checklist/configuration.
+docs/DESIGN_SYSTEM.md     UI tokens and design conventions.
+docs/QA_RESULTS.md       Recorded QA observations.
+
+DETAILED COMPONENT-BY-COMPONENT EXPLANATION
+==========================================
+
+How the application works as a whole
+------------------------------------
+There are two running applications in development. The browser loads the SvelteKit frontend on port 5173. The frontend calls the FastAPI backend on port 8000 for authentication, exams, booklets, grading, students, and professor research. The backend validates requests and authorization, reads/writes records through SQLAlchemy, and accesses PDF files and rendered page images through the storage service. PaddleOCR and the chosen AI provider are backend-side adapters. The browser does not directly call PaddleOCR, Ollama, or Groq.
+
+A typical request path is:
+  Browser route/component -> frontend/src/lib/api.ts -> HTTP /api/... -> FastAPI router -> auth/role dependency -> SQLAlchemy/session -> model/provider/storage -> JSON or image response -> UI update.
+
+The frontend route guard improves navigation and user experience. The backend is the source of truth for authorization: every sensitive endpoint must independently check role, assignment, or ownership. A hidden menu item is not security by itself.
+
+Detailed actors and boundaries
+------------------------------
+Professor owns the exam configuration. The professor defines what is being assessed, the maximum mark, the criterion weights, evidence-to-credit policy, who evaluates scripts, when results are published, and who can see research records. Professors can also review booklets and see student identity mappings when authorized.
+
+TA (teaching assistant/evaluator) works from anonymized scripts. The normal grading interface must show the scanned page, question context, rubric, and human mark/comment controls. It must not show the AI score/evidence during human grading, because that could bias the collected human judgment. The TA only receives scripts assigned to them, except separate authorized revaluation work.
+
+Student has the least access. A student can see only their own results after publication, their own annotated answer script, downloadable marks card, and their own revaluation status/request. Student APIs must never return another student's records or research-only AI evidence.
+
+Blindness and identity linking
+------------------------------
+A booklet is identified in evaluator workflows by an anonymized code such as BK-XXXXXX. Personal identity data and the mapping from student to booklet are handled separately from the ordinary grading view. The professor can use mapping tools for roster/import workflows; a student-facing endpoint must filter to the authenticated student's own records. This separation reduces accidental identity exposure, but production deployments still need strict database permissions, audit controls, backups, and access review.
+
+Question paper and rubric setup, in detail
+------------------------------------------
+The professor selects or creates an exam, sets its title/course/term/total marks, and uploads a question-paper PDF when available. The PDF extraction helper reads embedded text where possible; scanned PDFs may not expose text and need OCR or manual entry. Extraction produces a draft rather than silently changing the live exam. The professor reviews the detected question numbers, prompt text, maximum marks, and suggested rubric criteria; fixes errors; adds missed or split questions/subquestions; and applies the reviewed draft. Existing question/rubric endpoints support direct manual creation as well.
+
+A question can represent a main item or a subpart such as Q1(a). Its maximum mark bounds human grading. Rubric criteria are independently weighted pieces of the expected answer. Criteria should be sufficiently specific to describe knowledge, reasoning, calculations, diagrams, or explanation. Their weights define importance. Internal choices and best-of constraints are exam-level concerns that must be checked against the configured exam/question model and policy before being relied upon in a real exam; do not assume a scanned question-paper draft inferred all exam rules correctly.
+
+The policy is not the rubric. The rubric states what evidence to look for. The policy states how an evidence level converts to credit, and how lenient/strict an exam or individual question should be. A deterministic backend stage applies the approved policy and rounds to half marks, bounded by the question maximum. Professors should review policy values before using outputs for even research comparisons.
+
+Answer booklet ingest, step by step
+-----------------------------------
+The upload endpoint receives a PDF and selected exam. The backend validates PDF signature/content, size and page count, renders pages using PyMuPDF (normally at a configured DPI), creates a random anonymized booklet code, stores the original or required processing files in the storage root, creates booklet/page database rows, and queues the background preparation function. The HTTP upload returning successfully does not mean OCR is finished. The list/status endpoint and UI indicate uploaded/processing/ready/failed/graded/locked state according to current model logic.
+
+Per-page processing invokes the configured region detector. PaddleOCR typically gives detected text, confidence, and a quadrilateral/box; the adapter converts this to normalized x/y/width/height values and associates text with a page. Normalization lets the browser draw the region over the image despite zoom/resizing. OCR boxes are text detections; they are not guaranteed to represent an entire semantic answer. One paragraph or answer may produce many line boxes, and a single region may include an imperfect merge. OCR output should be treated as an editable transcript and evidence locator, not ground truth.
+
+The scan stage orders detections by location and infers page role using current text/question-label cues. It currently recognizes obvious cover/blank/rough-work signals and otherwise treats pages with content as answer pages. This is a lightweight heuristic path. Do not describe it as a thoroughly validated vision classifier: page-role and admissibility decisions need benchmark scans and human review. The region status field allows active/needs-review/not-gradable type outcomes. Crossed-out handwriting, rough work, unclear writing, diagrams, and equations are difficult and may be misclassified.
+
+Question matching and continuation
+----------------------------------
+Detected labels such as Q2(a), page order, adjacent content, and continuation metadata help attach answer regions to questions. This is best-effort association; a student can start a response mid-page, continue on another page, omit labels, or use unusual numbering. A professor/evaluator should inspect the page and correct the association/transcript when the UI allows. The current software should not promise perfect block-level grouping on arbitrary answer sheets. Semantic grouping into a single answer block is separate from raw OCR line detection and is a known quality area.
+
+Human grading interface
+-----------------------
+The grading route loads authorized booklet data: booklet status, rendered pages, region boxes and transcript, exam questions and rubric, and any saved human evaluation. It shows a page image with thumbnails/navigation, pan/zoom, region overlays/legend and a question/rubric panel. Evaluators select a question, enter marks and an optional comment, then save and advance. The API validates marks against the question maximum and accepted increments. Review/finish summarizes marks; locking/submitting makes the booklet complete and enables the professor's result workflow. Keyboard shortcuts and UI states are convenience features; the backend save/lock endpoints decide whether a change is accepted.
+
+A scan image is fetched via an authorized page-image endpoint; it is stored as an image file rather than embedded in an AI prompt. Avoid sending the original scanned PDF or full-resolution pages to cloud services unless a future architecture explicitly adds consent, privacy review, and data-transfer controls.
+
+AI evidence flow, distinct from human grading
+---------------------------------------------
+After OCR preparation, background processing can group OCR text by question and call the configured LLM once per question with the question prompt, rubric criterion identifiers/text/weights, and extracted answer text. The provider asks for structured criterion-level evidence such as fully_met, partially_met, present_but_unexplained, or not_met plus a short reason. These are evidence judgments, not official marks. A provider may fail due to missing API key, unavailable Ollama/model, network, timeout, rate/quota limits, malformed model output, or no OCR text. In such cases the human workflow should still be usable and the research display should state unavailable/error rather than fabricate evidence.
+
+When provider is Groq, code is designed to send OCR text and rubric/question data, not page scans or whole PDFs. This is still student answer text sent to an external service; the institution must approve that privacy arrangement before real data is used. With Ollama configured to local service, model requests remain on the configured local service boundary. Verify actual .env settings and logs before claiming which provider ran. Never place API keys in source code, screenshots, logs, reports, or Git commits.
+
+The TA grading response intentionally excludes AI evidence. Professor research endpoints are the separate authorized place to inspect AI evidence and computed values. Human marks and AI results should remain independent for honest later comparison. A research view showing “Processing / unavailable” is an operational status, not a score of zero. Check booklet processing status, exam rubric, provider config/key/model availability, worker logs, evidence rows, and question-to-region mapping before diagnosing missing scores.
+
+Evidence-to-mark calculation
+----------------------------
+The policy stage groups evidence by question. Each evidence level maps to a professor-configured fraction (defaults in the simple stage: fully met = 1.0, partially met = 0.55, present but unexplained = 0.2, not met = 0). Criterion fractions are weighted by criterion weights, divided by the total weight, multiplied by question maximum, and scaled by exam/question leniency. The result is rounded to 0.5 and clamped between zero and the question maximum. This computed research value is NOT the evaluator's submitted mark and must not silently replace it.
+
+Storage concepts and why they are separate
+------------------------------------------
+User: login identity, role, name, account state.
+Exam: course/exam metadata, publication state, relation to questions and booklets.
+Question: number/label, prompt, max marks, order and exam relationship.
+RubricCriterion: criterion wording and weight for a question.
+QuestionPaperDraft: extracted candidate questions and review/apply lifecycle.
+Booklet: anonymized script, exam, status, assigned evaluator and processing metadata.
+Page: booklet page order, stored image path, page role and processing information.
+Region: OCR text/box, page/question link, status, confidence or review metadata, continuation hints.
+HumanEvaluation: evaluator's submitted marks, comment, not-attempted state and timestamps.
+LLMEvidenceScore: criterion-level AI evidence level/reason/provider-derived record, separate from human mark.
+PolicyRule: approved mapping/leniency settings and version/change history.
+ComputedMark: deterministic marks calculated from LLM evidence and policy, stored independently.
+AuditLog: security/workflow changes such as assignment, grading submission, locking, publication, and revaluation updates.
+RevaluationRequest: student request and professor/evaluator assignment/outcome lifecycle.
+UserInvitation / PasswordResetToken: time-limited staff invitation and reset flows.
+
+The source file backend/app/models/models.py is the authoritative detail for columns, foreign keys, uniqueness, cascade behavior, and enum values. This explanation summarizes intent rather than replacing schema inspection or a database migration plan.
+
+API responsibilities (route families)
+-------------------------------------
+Authentication (/api/auth): username/password sign-in and token response; current-user lookup/update; student registration; invitation inspection/acceptance; password-reset inspection/completion. The token is sent in the Authorization bearer header by the frontend API client.
+Exams (/api/exams): exam list/create/read; questions and rubric criteria; policy read/write; question-paper PDF draft extraction, retrieval, source view and apply; exam outline visibility; student identity mapping import/read; publish/unpublish results.
+Grading (/api/grading): exam booklet/evaluator lists; bulk assignment; PDF upload; role/assignment-checked booklet data; page-image response; region correction; per-question human grade save/delete; marks summary; final lock/submit.
+Students (/api): own exams/results/annotated scripts/marks-card PDF and revaluation request/status. See router prefixes in backend/app/main.py because several modules define subpaths rather than a unique family prefix.
+Revaluations (/api): professor list/update; evaluator-assigned cases and resolution.
+Admin (/api): invitation creation, user list, password-reset link creation, audit/notification access, restricted to authorized staff roles as implemented.
+Research (/api/research): professor-only collection summary, booklet evidence, computed marks, paired human/AI data, and exports. TA/student calls should receive 403.
+
+Frontend page explanation
+-------------------------
+/product is the public product overview and workflow explanation.
+/login signs a user in and routes them based on role.
+/welcome provides onboarding/invitation context.
+/forgot-password and /reset-password/[token] handle reset entry/completion; an email service is not implied just because reset URLs are generated.
+/invite/[token] accepts a valid invitation.
+/ is the evaluator grading queue for assigned scripts.
+/grade/[bookletId] is the scan-and-grade workspace and is restricted to professor/evaluator roles by app logic/API.
+/ta/review presents work requiring readability or review; /ta/history lists prior grading; /ta/exams provides exam reference; /ta/revaluation handles assigned independent revaluation.
+/professor is the overview dashboard.
+/professor/exams manages exams, question-paper drafts, question/rubric setup, policies, and mapping-related setup.
+/professor/booklets assigns anonymized booklets to evaluators.
+/professor/results checks grading completion and controls result publication.
+/professor/moderation supports review of submitted grading.
+/professor/revaluation manages student revaluation requests and outcomes.
+/professor/users and /professor/audit manage/view user and event records.
+/professor/research reviews AI/human collection records and exports research data.
+/student shows the student's own results/scripts; /student/results/[examId] shows a published result and marks-card download; /student/revaluation/[examId] creates or tracks revaluation.
+/profile edits account details; /settings holds personal display/accessibility preferences; /notifications displays role-scoped updates; /help explains workflow/shortcuts; /403 explains denied access; /styleguide is a visual reference.
+
+File storage and deployment boundary
+------------------------------------
+Database rows store metadata and relationships; PDF/image content is stored through backend/app/services/storage.py under the configured storage root. Generated image paths should be resolved by that service, not by trusting a request-supplied filesystem path. In local development, SQLite and local disk are convenient. For multi-user deployment, use a persistent database, durable object storage, backups, HTTPS, secure key management, migration tooling, and a durable background worker/queue. An in-process FastAPI background task may stop if the server process crashes or restarts; a browser reload does not necessarily stop a backend worker, and status recovery must be handled deliberately.
+
+Configuration guide
+-------------------
+backend/.env.example documents the names/defaults. Common settings select database URL, JWT signing secret and expiry, OCR_PROVIDER (paddle or mock), LLM_PROVIDER (ollama, groq, or mock), model identifier, provider URL, request timeout, and pipeline mode. Real use needs a long random JWT secret and valid credentials/provider services. Do not copy actual values into this file. Restart the backend after changing environment values; frontend reload alone does not change Python process settings. PaddleOCR dependencies/models may take time to install or initialize and can require compatible Python/runtime packages. Confirm import/runtime logs and run a small sample scan before processing a large booklet.
+
+Data quality and operational checks
+-----------------------------------
+Before a demo, check: backend health/API docs load; frontend can log in; roles route correctly; professor can create/approve a question outline and policy; upload of a small sample PDF returns a booklet code; status progresses to ready or a visible failure; images open; OCR regions and text are visible; question mapping is plausible; evaluator can save and advance; marks summary matches saved values; lock/review/publication works; student sees only own published result; AI provider is actually configured and evidence rows exist; TA/student research calls remain forbidden; exported paired records include the intended human and AI fields without personal identity leakage.
+
+Known technical/functional limitations to treat honestly
+--------------------------------------------------------
+- OCR output is detector text snippets, often line-by-line. It is not guaranteed to bundle an entire answer semantically.
+- Handwriting, cursive, formula notation, arrows, graphs, diagrams, tables, low resolution, skew, shadows, and bleed-through can be misread or missed.
+- Question labels and page continuity heuristics cannot perfectly resolve unlabelled answers, internal choices, answers crossing page boundaries, or rough work mixed with answers.
+- Rough-work/crossed-out classification is not an accuracy guarantee. Inspect the original image before accepting a region classification.
+- Question-paper extraction is a draft aid. Professor approval and corrections are part of the workflow.
+- The LLM can be unavailable, wrong, inconsistent, rate limited, or produce invalid structure. Evidence is a research signal, never a guaranteed correct grade.
+- Policy-generated marks inherit rubric quality and evidence errors; deterministic calculation makes the conversion repeatable, not objectively correct.
+- Agentic pipeline functions are stubs/not implemented in the current orchestrator; selecting agentic mode falls back to simple mode after the stub fails. Do not claim multi-agent grading is operational.
+- Local development seed credentials are public demo fixtures. Replace/disable them for any deployment and never use them for real exams.
+- Feature presence in a route or README does not prove a production deployment, email delivery, durable task processing, privacy approval, or validated grading accuracy.
+
+Glossary
+--------
+OCR: Optical character recognition; converts image marks into text and locations.
+Bounding box: page-relative rectangle around detected text, used to highlight it on the scan.
+Region: stored OCR text/box plus status/question association.
+Active answer: potentially gradable writing.
+Needs review / uninterpretable: uncertain content that needs human inspection.
+Not gradable: content excluded under configured/manual admissibility decisions (for example rough or crossed-out writing).
+Rubric: criteria describing what earns credit.
+Evidence level: model assessment of criterion evidence, not marks.
+Policy: deterministic conversion from evidence to computed mark, with credit fractions and leniency.
+Human evaluation: evaluator's official mark/comment record.
+Computed mark: separate research value generated by policy from AI evidence.
+Paired dataset: linked human and AI records for later analysis; identity should remain protected.
+RBAC: role-based access control, enforced on backend endpoints.
+Anonymized booklet code: opaque script identifier used instead of the student's name during evaluation.
+
+File map
+--------
+frontend/src/routes/+layout.svelte       Shared header, role navigation, session routing and layout.
+frontend/src/routes/**/+page.svelte      UI pages and page-specific interaction.
+frontend/src/lib/api.ts                  Typed frontend HTTP/API calls and token handling.
+frontend/src/app.css                     Theme, typography and global styles.
+backend/app/main.py                      FastAPI creation, CORS, health and router mounting.
+backend/app/config.py                    Environment settings.
+backend/app/api/deps.py                  Token decoding, current-user and role dependencies.
+backend/app/api/*.py                     Request handling and business operations by domain.
+backend/app/models/models.py             SQLAlchemy schema and enum definitions.
+backend/app/schemas/schemas.py           Validation and API response types.
+backend/app/providers/paddle_ocr.py      Local PaddleOCR adapter.
+backend/app/providers/llm_provider.py    Provider contract, Ollama/Groq/mock implementation.
+backend/app/pipeline/interfaces.py       Stage input/output contracts.
+backend/app/pipeline/simple/stages.py    OCR organization, evidence collection, policy math.
+backend/app/pipeline/orchestrator.py     Provider selection and pipeline-mode dispatch.
+backend/app/services/background.py       Asynchronous booklet preparation/evidence orchestration.
+backend/app/services/pdf.py              PDF validation, page count and rasterization.
+backend/app/services/storage.py           Safe local file storage helpers.
+backend/app/db/base.py and seed.py       DB/session setup and additive development fixtures.
+docs/EXAMCHECK_PROJECT_OVERVIEW.txt       This project handbook.
+docs/ARCHITECTURE.md and SITEMAP.md       Concise architecture and route references.

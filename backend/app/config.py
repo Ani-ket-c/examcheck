@@ -8,7 +8,7 @@ from functools import lru_cache
 class Settings(BaseSettings):
     # --- app ---
     app_name: str = "ExamCheck"
-    debug: bool = True
+    debug: bool = False
     secret_key: str = "CHANGE-ME-in-production-use-a-real-secret"
     access_token_expire_minutes: int = 480  # 8 hours
 

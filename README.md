@@ -74,8 +74,10 @@ ExamCheck addresses the unique requirements of Indian university examinations:
 ```bash
 cd backend
 
-# Requirements are already installed in environment, or install via:
-pip install -r requirements.txt
+# Use Python 3.12: PaddlePaddle wheels are not available for the current
+# system Python 3.14 on this machine.
+uv venv .venv --python 3.12
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt --extra-index-url https://www.paddlepaddle.org.cn/packages/stable/cpu/
 
 # Local Ollama remains available with: LLM_PROVIDER=ollama, LLM_MODEL=gemma4:12b.
 # To use Groq, copy backend/.env.example to backend/.env and set GROQ_API_KEY.
@@ -84,7 +86,7 @@ pip install -r requirements.txt
 # Set LLM_PROVIDER=mock only for an explicitly mocked demo run.
 
 # Run the backend API server on port 8000
-python -m uvicorn app.main:app --port 8000 --reload
+.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 The database `examcheck.db` is automatically created and seeded on startup with:

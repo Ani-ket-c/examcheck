@@ -1,0 +1,414 @@
+EXAMCHECK — DETAILED PRESENTATION GUIDE
+======================================
+Prepared for: project / supervisor presentation
+Project: AI-assisted long-answer examination workflow and research-data collection
+Companion technical reference: docs/EXAMCHECK_PROJECT_OVERVIEW.txt
+
+HOW TO USE THIS GUIDE
+---------------------
+This document is a presentation script and planning aid. It includes a suggested 18-slide deck, what to put on each slide, a speaker script, a practical live-demo sequence, honest limitations, and anticipated questions. Adjust the planned implementation status to the exact build you will demonstrate. Do not say a feature is complete merely because the architecture intends it. Confirm provider configuration and prepare a short sample booklet before presenting.
+
+PRESENTATION POSITIONING
+------------------------
+One-sentence description:
+ExamCheck is a role-based platform for preparing exams, reviewing anonymized handwritten answer booklets, recording human marks, and separately collecting AI rubric-evidence data for future evaluation.
+
+The key research/product distinction:
+The human evaluator remains responsible for the official mark. AI does not display its score in the evaluator's grading flow. The backend can store the AI's criterion-level evidence and policy-computed mark separately, so researchers can later compare the two without steering the human judgment.
+
+Recommended central message:
+“Make long-answer grading easier to organize and audit, while collecting independent AI evidence in the background for later research.”
+
+Avoid these claims unless independently validated:
+- “The AI grades more accurately than professors.”
+- “OCR understands every handwritten answer.”
+- “Cross-outs and rough work are detected perfectly.”
+- “The system is production-ready for a university” without security, load, privacy, and representative accuracy evaluations.
+- “The multi-agent system is implemented.” In the current code, agentic stage methods are placeholders; the simple pipeline is the implemented path and agentic mode falls back to it.
+- “Every PDF is processed instantly.” OCR/model initialization, page count, image quality, provider and hardware affect time.
+
+SUGGESTED 15-MINUTE DECK
+========================
+
+SLIDE 1 — TITLE
+---------------
+Title: ExamCheck — A structured review workflow for long-answer exams
+Subtitle: Human evaluation with separate AI evidence collection
+Include: project name, team/member names, institution, supervisor, date.
+Visual: one answer-sheet scan next to a clean grading workspace screenshot. Blur or replace any real student identity.
+
+Speaker notes:
+“Good morning. We are presenting ExamCheck, a platform concept and working prototype focused on long-answer handwritten examinations. The goal is to organize scans, questions, rubrics, human marks, and research evidence in one traceable workflow. The evaluator remains in control of the official grade.”
+
+SLIDE 2 — THE PROBLEM
+---------------------
+Title: Long-answer scripts are difficult to review consistently at scale
+Points:
+1. Answer booklets contain many pages, handwritten text, formulas, diagrams, rough notes, and crossed-out work.
+2. A response may span a page boundary or begin beside the end of another answer.
+3. Evaluators need to connect each response to a question and rubric while preserving the source scan.
+4. Manual marks and comments need a reliable saved record and a completion/review path.
+5. Researching AI support requires paired data, but showing AI suggestions to evaluators can bias human marks.
+
+Speaker notes:
+“Short-answer grading can often compare a short response with a known answer. Long-answer grading involves explanation, steps, diagrams, partial credit, and varied handwriting. The practical challenge is not only assigning a score; it is organizing evidence while keeping decisions reviewable.”
+
+SLIDE 3 — PROJECT GOALS AND NON-GOALS
+-------------------------------------
+Goals:
+- Set up exams, questions, maximum marks, rubric criteria and policy.
+- Upload question papers and scanned answer booklets.
+- Extract text and locations locally with OCR to aid navigation.
+- Support an anonymized, human-led marking workflow.
+- Collect independent LLM evidence and deterministic policy marks in separate records.
+- Give professors controlled review, publication and research-export tools.
+
+Non-goals for the current prototype:
+- Automatically publish AI marks as official results.
+- Replace expert judgment.
+- Claim perfect handwriting, diagram, rough-work, cross-out or continuation recognition.
+- Claim validated performance on all subjects, languages, scan devices or handwriting styles.
+
+Speaker notes:
+“The initial project is a data-collection and workflow platform. Training a grading model is later work. The current AI evidence is a separate research signal, not an automatic final grade.”
+
+SLIDE 4 — USERS AND PERMISSIONS
+-------------------------------
+Show a three-column role matrix.
+Professor:
+- Creates exam and outline.
+- Reviews question extraction and rubric.
+- Defines policy and leniency.
+- Uploads scripts and assigns TAs.
+- Reviews, moderates, locks/publishes results.
+- Views AI evidence and paired research records.
+TA / evaluator:
+- Sees only assigned anonymized scripts.
+- Reviews original scans and OCR evidence.
+- Enters marks and comments; saves/advances and submits.
+- Does not see research-only AI evidence through grading endpoints.
+Student:
+- Reads own published result and script.
+- Cannot edit marks or access another student's data.
+- Can request/track revaluation where enabled.
+
+Speaker notes:
+“Permissions are enforced on the backend, not only by hiding buttons. This matters because API calls can be made outside the browser UI. Research endpoints are professor-restricted; evaluator and student access should be denied.”
+
+SLIDE 5 — END-TO-END WORKFLOW
+-----------------------------
+Diagram as numbered flow:
+Professor configures exam -> question paper draft -> professor approves question/rubric/policy -> uploads answer booklet -> PDF rendered to page images -> PaddleOCR extracts text + boxes -> page/region associations created -> TA grades independently -> AI evidence runs separately -> deterministic policy calculates research marks -> records stored -> professor reviews/publishes -> student views own result -> professor exports research dataset.
+
+Speaker notes:
+“This sequence separates preparation, human evaluation, research analysis, and publication. OCR helps find and navigate the content. It does not determine the official mark. AI evidence and policy-computed marks live in separate records.”
+
+SLIDE 6 — SYSTEM ARCHITECTURE
+-----------------------------
+Show component diagram:
+Browser: SvelteKit/Svelte 5 + TypeScript + Tailwind
+   | REST/JSON and image requests
+FastAPI backend:
+   | authentication and role checks
+   | exams/grading/student/admin/research API routers
+   | pipeline orchestrator
+   | OCR/LLM provider interfaces
+   | PDF/storage/background services
+   | SQLAlchemy ORM
+Database: SQLite development; database URL configurable
+Files: local storage in development for PDFs/page images
+External/local providers: PaddleOCR local; Ollama local or Groq API for text evidence depending on configuration
+
+Speaker notes:
+“The frontend is a role-based web app. It calls a FastAPI REST backend. The backend owns validation and permission checks. SQLAlchemy persists exam, script, evaluation and evidence records. OCR and LLM clients are adapters so provider choice is configured rather than hard-wired into the UI.”
+
+Technical stack to say accurately:
+- Frontend framework: SvelteKit, Svelte 5 runes, TypeScript, Vite, Tailwind CSS.
+- Backend: Python, FastAPI, Pydantic, SQLAlchemy.
+- PDF rendering: PyMuPDF.
+- OCR: PaddleOCR adapter.
+- AI: configurable Ollama, Groq, or explicit mock provider.
+- Local development persistence: SQLite; production suitability requires operational changes.
+
+SLIDE 7 — PROFESSOR EXAM SETUP
+------------------------------
+Explain:
+1. Professor creates/selects an exam.
+2. Uploads question-paper PDF if available.
+3. Backend attempts text extraction / creates a draft.
+4. Draft is not trusted automatically: professor checks numbers, prompts and maximum marks.
+5. Professor edits/adds missing questions or subparts.
+6. Adds criteria and criterion weights.
+7. Defines policy credit fractions and leniency.
+8. Approves the outline before scripts are evaluated.
+
+Show example:
+Q1(a), maximum 5 marks
+Criterion A: explains bias as offset — 1 mark
+Criterion B: describes boundary shift — 1 mark
+Criterion C: calculates weighted input correctly — 1 mark
+Criterion D: incorporates bias correctly — 1 mark
+Criterion E: applies step threshold correctly — 1 mark
+
+Speaker notes:
+“Question-paper extraction is an assistant to setup. The professor owns the final outline. The rubric gives specific pieces of evidence to assess. Policy controls how evidence categories become computed research marks.”
+
+SLIDE 8 — ANSWER BOOKLET INGESTION
+---------------------------------
+Explain in order:
+- Select the target exam and scanned PDF.
+- Backend validates the file as a PDF, checks configured size/page limits, and renders pages.
+- A random booklet code is generated for anonymous grading.
+- Page metadata and storage paths are saved.
+- Background preparation begins; the upload response and OCR-complete state are different events.
+- The booklet status indicates processing/ready/error according to the backend state.
+
+Speaker notes:
+“Large or low-quality PDFs can take time. The system should provide a visible state and error reason. A twelve-page PDF implies multiple page renders and OCR operations; it should not appear as if a click is frozen without status.”
+
+Privacy note:
+“Page images are processed locally in the current design. If a cloud AI provider is selected later in the pipeline, the intended payload is the per-question OCR text and rubric, not the original PDF scan. OCR text can still contain personal information, so institutional approval and data minimization are required before real student scripts are sent to an external provider.”
+
+SLIDE 9 — OCR AND VISUAL EVIDENCE
+---------------------------------
+Explain:
+- PaddleOCR detects text and returns recognized snippets with coordinates/confidence.
+- The adapter stores page-relative/normalized boxes and transcribed text.
+- UI overlays boxes on the original page so the evaluator can locate source evidence.
+- Text snippets may correspond to separate handwriting lines; boxes are not guaranteed semantic answer blocks.
+- Low-confidence or questionable text needs correction/review.
+- Diagrams, equations, cursive, crossed-out content, page shadows, skew and faint ink are hard cases.
+
+Suggested visual: a scan with one highlighted active area and one uncertain area, paired with transcript.
+
+Speaker notes:
+“An OCR box is a location for detected text, not proof that the content is correct or that the entire answer has been grouped. We keep the scan close to the transcript so a person can verify it.”
+
+SLIDE 10 — QUESTION MAPPING, PAGE ROLE AND LIMITS
+-------------------------------------------------
+Explain current approach:
+- OCR labels such as Q2(a), page order, and contextual text help associate regions with questions.
+- Page-role heuristics use available text/question cues and obvious rough-work phrases; uncertain cases require review.
+- Regions can be marked active, needing review, or not gradable according to the current workflow/schema.
+- Continuation metadata and adjacent-page context are best-effort.
+- A response may have no explicit question number or continue mid-page; fully reliable semantic grouping requires additional work and representative validation.
+
+Speaker notes:
+“We do not claim perfect automatic region classification. The design provides visual evidence and review so mistakes can be noticed. Accuracy should be measured on a labeled benchmark set from the target exam types.”
+
+SLIDE 11 — HUMAN EVALUATOR WORKSPACE
+-----------------------------------
+Show main interface areas:
+Left: page image, thumbnails, page navigation, zoom and OCR bounding overlays.
+Right: question navigator, prompt, rubric criteria, extracted answer text, mark field, optional evaluator comment.
+Actions: select a question, inspect related scan locations, correct text where supported, enter a score, save/advance, inspect summary and submit/lock.
+Controls: maximum-mark and step validation; keyboard shortcuts; responsive layout.
+
+Speaker notes:
+“The evaluator's workflow stays focused. They see the source and rubric together. When saving, the API validates and records the human mark. The reviewer can go back to the scan at any time.”
+
+SLIDE 12 — INDEPENDENT AI EVIDENCE PIPELINE
+------------------------------------------
+Diagram with two lanes:
+HUMAN LANE: scan + rubric -> evaluator reviews -> human mark/comment -> HumanEvaluation record.
+RESEARCH LANE: OCR text grouped by question + question/rubric -> LLM evidence category + justification -> LLMEvidenceScore -> deterministic policy -> ComputedMark.
+
+Important callout:
+“The evaluator does not see the AI lane while marking. AI evidence is not the official mark.”
+
+Speaker notes:
+“The two lanes share source content and rubric context but have separate outputs. That preserves the research objective: collect a human decision and an independent AI evidence assessment. A provider outage should not prevent the human from grading.”
+
+SLIDE 13 — POLICY AND EXAMPLE CALCULATION
+----------------------------------------
+Explain using a deliberately simple illustrative example:
+Suppose five equal-weight criteria have levels: fully met, fully met, partially met, present-but-unexplained, not met. With example fractions 1.00, 1.00, 0.55, 0.20, 0.00, the weighted average evidence fraction is 2.75 / 5 = 0.55. For a 5-mark question and leniency 1.0, computed mark is 2.75, then rounded to the allowed half mark = 3.0/5. A different professor-approved partial-credit map or leniency changes the computed research mark.
+
+State this carefully:
+- These defaults illustrate code behavior; they are not universally correct academic policy.
+- Actual policy must be reviewed and configured by the professor.
+- Human mark remains independent and may differ.
+- The formula's exact current implementation is in backend/app/pipeline/simple/stages.py.
+
+Speaker notes:
+“The score conversion is deterministic Python code, not another LLM judgment. That makes the transformation reproducible. It does not make the evidence itself infallible.”
+
+SLIDE 14 — DATA MODEL AND RESEARCH VALUE
+---------------------------------------
+Explain record separation:
+- Exam -> Questions -> Rubric criteria.
+- Exam -> Booklets -> Pages -> Regions.
+- Booklet/question -> Human evaluation.
+- Booklet/question/criterion -> AI evidence.
+- Evidence + policy -> computed mark.
+- Audit log records important actions.
+- Student identity mapping is separate from anonymized grading views.
+
+Research questions the stored data may support later:
+- Where does OCR fail by scan condition or handwriting type?
+- How often does AI evidence align with criterion-level human judgment?
+- Which rubrics produce consistent results?
+- How does policy configuration change computed marks?
+- Which question types need manual review?
+
+Caution:
+Paired observations are not automatically a valid training dataset. Labels, consent/legal basis, identity protection, bias review, data quality, and human adjudication need a research protocol.
+
+SLIDE 15 — PROFESSOR REVIEW, RESULT PUBLICATION AND STUDENT VIEW
+----------------------------------------------------------------
+Describe:
+- Professor sees assignment/completion and moderation tools.
+- Lock/submit state indicates evaluator workflow completion.
+- Professor checks results before publication.
+- Student result pages show only the authenticated student's published information.
+- Marks card download and revaluation flow may be available based on current role/status.
+- Audit records support tracing high-impact changes.
+
+Speaker notes:
+“Publication is a deliberate professor action. A locked booklet is not necessarily the same as published results. Student access is restricted to their own published results.”
+
+SLIDE 16 — SECURITY AND PRIVACY
+-------------------------------
+Discuss:
+- Password login produces a signed bearer token; API dependencies load current user.
+- Role checks, assignment checks and student ownership checks exist at API boundaries.
+- Professor-only research endpoints protect evidence and paired exports.
+- Secret keys should be in ignored environment files, never source control.
+- Demo seed users/passwords are for local development only.
+- Local scans/database are private sensitive data and should not be committed.
+- Cloud LLM policy needs institution approval because extracted text is still student data.
+- Production must add TLS, managed secrets, backups, monitoring, durable task queue, storage policy, and privacy review.
+
+Speaker notes:
+“Security is not just login. It includes role authorization, object ownership, protected files, safe storage, data retention, and control over external provider transmission.”
+
+SLIDE 17 — TESTING AND EVALUATION PLAN
+-------------------------------------
+Functional checks:
+1. Login as each role; verify role routing and denied routes.
+2. Professor creates exam; uploads question paper; edits and approves draft; configures rubric/policy.
+3. Upload a 2–3 page sample booklet; confirm page count, thumbnails and status transition.
+4. Inspect OCR text/boxes against the original scan; test formulas, a crossed-out phrase, rough work, and one answer spanning pages.
+5. Evaluator saves marks and comments, advances, revisits, and locks.
+6. Professor checks moderation/research data and publishes only after completion.
+7. Student sees only own published result and cannot edit/access another student's data.
+8. When AI provider is configured: verify provider logs/evidence record, confirm grading UI does not show AI evidence, confirm unavailable-provider path does not break human grading.
+9. Attempt research endpoints as TA/student and expect forbidden access.
+
+Quality evaluation:
+- Create a representative, permissioned, labeled scan benchmark.
+- Measure OCR character/word error by script condition; box localization; question association; page-role/admissibility precision/recall; continuation accuracy; AI criterion agreement; processing time/failure rate.
+- Report sample size, subjects, script styles, scanning conditions, confidence intervals and error categories.
+
+Speaker notes:
+“We need both software tests and data-quality evaluation. Passing an API test does not establish OCR accuracy or grading fairness.”
+
+SLIDE 18 — DEMONSTRATION AND ROADMAP
+------------------------------------
+Demo sequence (keep under 5 minutes):
+A. Sign in as professor using prepared local demo account.
+B. Open an exam and show approved questions/rubric/policy. If demonstrating draft extraction, use a small text-based question PDF and explain the professor approves the draft.
+C. Show a preprocessed 2–3 page anonymized answer booklet; avoid waiting for a long OCR run during live presentation.
+D. Open evaluator view and show scan, OCR boxes, transcript, question/rubric, marks and Save & Next.
+E. Save a mark and show it persists on revisit/summary.
+F. Switch to professor research view and demonstrate separate AI evidence only if provider result already exists and status is successful.
+G. Show publish/result page with demo student only if using seeded sample records.
+
+Roadmap:
+Near-term: reliable small-PDF ingest, responsive status/error feedback, consolidate line detections into usable answer blocks, improve question/page continuation editing, benchmark rough-work/cross-out classification, robust provider retries and task status.
+Next: representative OCR/AI evaluation, durable queue and worker, audited storage and deployment hardening, export/data governance, institution-approved privacy process.
+Later: train/calibrate models only after enough quality-reviewed and legally usable paired data; consider agentic/multi-agent architecture only if measured complexity justifies it. Current agentic methods are stubs.
+
+Speaker notes:
+“We will demonstrate the stable path with a small prepared script. The roadmap is based on observed failure points and evaluation needs, not on adding agents for their own sake.”
+
+EXPECTED SUPERVISOR QUESTIONS AND SUGGESTED ANSWERS
+===================================================
+
+Q: Why use OCR if it does not grade?
+A: OCR locates text and supplies a searchable/editable transcript so evaluators and the background evidence service can work from answer content. It does not replace the original scan or determine the official score.
+
+Q: Why not send scanned pages to a vision model?
+A: The current data-minimizing path keeps OCR on the local machine and sends text plus question/rubric to a configured text LLM. Sending images would be a separate privacy/cost design decision requiring approval and implementation. Local vision classification is not equivalent to sending all scripts to a cloud API.
+
+Q: How does the platform handle a response across pages?
+A: It uses labels, page order, and contextual/continuation cues to associate regions. This is best-effort. The evaluator can inspect the ordered scans; robust semantic continuation accuracy is an evaluation and improvement item.
+
+Q: Does the AI assign the final mark?
+A: No official final mark. The LLM produces criterion evidence. A deterministic configured policy can calculate a separate computed research mark. The human evaluator creates the official human record. The professor controls publication.
+
+Q: Can the TA see AI results?
+A: The design separates research endpoints from grading endpoints. Backend role checks should reject TA/student access to research. This should be shown with an API/automated authorization check, not inferred from the UI alone.
+
+Q: What if Ollama/Groq is down?
+A: AI evidence may remain unavailable or fail with an operational error, while the evaluator should still be able to use the scan and rubric to enter human marks. A missing AI result must not be presented as zero.
+
+Q: Is the system accurate?
+A: Accuracy has to be measured. The prototype integrates OCR and providers but needs a representative labeled dataset to quantify OCR, region, question-matching and evidence-scoring performance. We should report results only after that evaluation.
+
+Q: What data will be used for future model training?
+A: Potentially anonymized OCR text/regions, approved rubric, AI criterion evidence, policy-computed values, human marks and audit/context metadata. The project is currently collecting/organizing data; a training plan requires consent/legal review, quality control, de-identification and a separate validation design.
+
+Q: Why not use multiple agents from the start?
+A: The supervisor recommended minimizing failure points at first. The simple pipeline is easier to trace and debug. Agentic methods are currently extension stubs; add them only if evaluation shows that one pipeline cannot handle a defined task.
+
+Q: Is it production-ready?
+A: It is a local development prototype. Production needs persistent job workers, deployment-safe storage and database operations, secrets management, backups, monitoring, HTTPS, institution-approved data handling, load testing, and accuracy/fairness evaluation.
+
+Q: What is the main technical risk?
+A: Correctly interpreting handwritten answer structure: segmentation, question association, continuation, diagrams/formulas, rough work, and cross-outs. Provider reliability and data privacy are also key risks.
+
+Q: How do you keep marks consistent?
+A: The rubric spells out criteria. A professor-configured deterministic policy maps evidence categories to weighted partial credit and half-mark increments. Consistency still depends on rubric quality, evidence reliability, and policy review.
+
+Q: How is student identity protected?
+A: The evaluator sees an anonymized booklet code. Student mapping is handled separately and role restricted. Production use still needs privacy review, least-privilege controls, retention limits, and protections for exported data.
+
+APPENDIX A — HIGH-LEVEL DATA FLOW IN WORDS
+===========================================
+1. User signs in -> FastAPI validates password -> signed token returned -> API calls include token.
+2. Professor configures exam -> Exam/Question/RubricCriterion/PolicyRule records saved.
+3. Professor uploads booklet -> PDF validated -> Booklet and Page records created -> page images stored.
+4. Background job selects OCR provider -> local PaddleOCR returns detections -> Region and page-role data persisted -> booklet status updated.
+5. Human lane: authorized evaluator opens assigned booklet -> pages/regions/questions returned without LLM evidence -> HumanEvaluation saved on each question.
+6. Research lane: background service selects LLM provider -> per-question OCR text and rubric sent -> LLMEvidenceScore saved -> deterministic policy stage reads evidence and policy -> ComputedMark saved.
+7. Professor reviews completion/moderation -> booklet/exam publication state updated -> audit event recorded.
+8. Student endpoint checks ownership and publication -> returns only authorized result/script.
+9. Professor research endpoint checks professor role -> returns allowed AI evidence/paired rows/export.
+
+APPENDIX B — DEMO CHECKLIST
+===========================
+Before presentation day:
+[ ] Start backend and frontend; verify ports 8000 and 5173.
+[ ] Confirm backend/.env values locally without showing or copying secrets.
+[ ] Verify the configured OCR and LLM providers are the ones you will claim.
+[ ] Preprocess a small 2–3 page sample; do not rely on a large first-time OCR run.
+[ ] Check all page images load and OCR boxes line up with the scan.
+[ ] Confirm an approved question outline and policy exist for the selected exam.
+[ ] Save one test human mark, revisit, and confirm it persists.
+[ ] Confirm professor research record has evidence or explain honestly why unavailable.
+[ ] Keep a screenshot/video fallback if local services fail.
+[ ] Use seeded synthetic/demo users and non-identifying sample papers.
+[ ] Close unrelated tabs and hide API keys, local filesystem paths, and personal information.
+[ ] Have a short explanation ready for OCR line-level fragmentation and uncertain region classification.
+[ ] Do not run a fresh long OCR/model initialization during the live talk unless specifically demonstrating processing.
+
+APPENDIX C — PRESENTATION GLOSSARY
+==================================
+Answer booklet: A student's multi-page written examination script.
+Anonymized code: Random booklet identifier shown to evaluators instead of the student name.
+OCR: Optical character recognition; detects written/printed text and its location in an image.
+OCR detection/region: A text snippet and approximate rectangle on a page. Multiple detections may make up one answer.
+Question association: Linking one or more regions/pages to an exam question or subpart.
+Page role: A label such as answer, cover, blank, or rough work; current inference is heuristic and needs validation.
+Admissibility: Whether writing is considered gradable, needs review, or should be excluded under the approved rules.
+Rubric criterion: One assessable element of a question response with a weight/credit.
+Evidence level: LLM's structured assessment of whether a criterion appears in the answer.
+Marking policy: Professor-approved deterministic map from evidence to a computed mark.
+Human mark: Official evaluator's submitted value in the prototype workflow.
+Computed mark: Research-side value calculated from AI evidence and policy.
+Paired data: Human and AI records linked for study, stored as distinct sources.
+RBAC: Role-based access control, enforced on backend API requests.
+Persistence: Saving data beyond the current browser view/request.
+Background processing: Backend work continuing after the upload API response.
+Durable worker: A separate job system that can recover queued work after server crashes; not provided by a simple in-process background task.

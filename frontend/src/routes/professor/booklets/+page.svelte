@@ -7,6 +7,7 @@
   let examId = $state('');
   let evaluatorId = $state('');
   let selected = $state<string[]>([]);
+  let retrying = $state<string[]>([]);
   let loading = $state(true);
   let saving = $state(false);
   let error = $state('');
@@ -61,6 +62,16 @@
     catch(e) { error = e instanceof Error ? e.message : 'Assignments could not be saved.'; }
     finally { saving = false; }
   }
+  async function retry(booklet: BookletItem) {
+    if (retrying.includes(booklet.id)) return;
+    retrying = [...retrying, booklet.id]; error = ''; notice = '';
+    try {
+      const queued = await api.retryBookletProcessing(booklet.id);
+      booklets = booklets.map((item) => item.id === queued.id ? queued : item);
+      notice = `OCR retry queued for ${booklet.anonymised_code}.`;
+    } catch (e) { error = e instanceof Error ? e.message : 'OCR retry could not be queued.'; }
+    finally { retrying = retrying.filter((id) => id !== booklet.id); }
+  }
 </script>
 <svelte:head><title>Booklet assignments · ExamCheck</title></svelte:head>
 <main class="mx-auto w-full max-w-6xl px-6 py-10" style="color:var(--text)">
@@ -92,8 +103,13 @@
           </span>
           {#if ['ready', 'grading', 'submitted', 'locked'].includes(booklet.status)}
             <a href={`/grade/${booklet.id}`} class="col-start-3 row-span-2 whitespace-nowrap rounded-lg border px-3 py-2 text-center text-xs font-semibold no-underline sm:col-start-auto sm:row-span-1" style="border-color:var(--primary);color:var(--primary)">Open copy →</a>
+          {:else if booklet.status === 'failed'}
+            <div class="col-start-3 row-span-2 grid justify-items-end gap-1 sm:col-start-auto sm:row-span-1">
+              <button type="button" onclick={() => retry(booklet)} disabled={retrying.includes(booklet.id)} class="whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-60" style="border-color:var(--danger);color:var(--danger)" title={booklet.processing_error || 'Scan preparation failed'}>{retrying.includes(booklet.id) ? 'Retrying…' : 'Retry OCR'}</button>
+              {#if booklet.processing_error}<span class="max-w-52 truncate text-[10px]" style="color:var(--muted)" title={booklet.processing_error}>{booklet.processing_error}</span>{/if}
+            </div>
           {:else}
-            <span class="col-start-3 row-span-2 whitespace-nowrap rounded-lg border px-3 py-2 text-center text-xs sm:col-start-auto sm:row-span-1" style="border-color:var(--border);color:var(--muted)" title="OCR status refreshes automatically">{booklet.status === 'processing' ? 'OCR processing…' : 'Queued…'}</span>
+            <span class="col-start-3 row-span-2 whitespace-nowrap rounded-lg border px-3 py-2 text-center text-xs sm:col-start-auto sm:row-span-1" style="border-color:var(--border);color:var(--muted)" title="OCR status refreshes automatically">{booklet.status === 'processing' ? 'OCR processing…' : 'Queued for OCR'}</span>
           {/if}
         </article>
       {/each}
