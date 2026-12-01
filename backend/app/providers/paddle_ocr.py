@@ -70,16 +70,21 @@ class PaddleRegionDetector(RegionDetector):
                     continue
                 x0 = max(0.0, min(x for x, _ in points)); y0 = max(0.0, min(y for _, y in points))
                 x1 = min(float(width), max(x for x, _ in points)); y1 = min(float(height), max(y for _, y in points))
-                # Handwritten answers often put a space before the subpart,
-                # e.g. "Q2 (b)". Keep the full label so it matches Q2(b) in
-                # the approved exam outline instead of degrading it to "Q2".
+                # Answer booklets commonly label responses as "Ans. 1 (a)"
+                # or "Answer 1(b)", while printed papers use "Q1(a)". Parse
+                # both forms so these headings route the OCR text to the right
+                # outline question and page 1 is not mistaken for a cover.
                 label_match = re.match(
-                    r"^\s*(Q(?:uestion)?\s*\d+\s*(?:\(\s*[a-z0-9ivx]+\s*\))?)\s*(?=[:.)\-\s]|$)",
+                    r"^\s*(?:(Q(?:uestion)?|Ans(?:wer)?)\s*(?:No\.?\s*)?[.:#\-]?\s*(\d+)\s*(?:\(\s*([a-z0-9ivx]+)\s*\))?|"
+                    r"(\d+)\s*\(\s*([a-z0-9ivx]+)\s*\))\s*(?=[:.)\-\s]|$)",
                     text, re.I,
                 )
-                label = re.sub(r"\s+", "", label_match.group(1)).upper() if label_match else None
-                if label and label.startswith("QUESTION"):
-                    label = "Q" + label[len("QUESTION"):]
+                if label_match:
+                    number = label_match.group(2) or label_match.group(4)
+                    subpart = label_match.group(3) or label_match.group(5)
+                    label = f"Q{number}{f'({subpart})' if subpart else ''}".upper()
+                else:
+                    label = None
                 confidence = float(scores[index]) if index < len(scores) else 0.0
                 detections.append(RegionDetection(
                     bbox_x=x0 / width, bbox_y=y0 / height,
